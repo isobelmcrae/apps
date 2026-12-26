@@ -5,44 +5,42 @@ Description: Show your Trakt now watching, most recently watched, and stats, on 
 Author: cbattlegear
 """
 
-load("encoding/json.star", "json")
 load("http.star", "http")
 load("humanize.star", "humanize")
 load("render.star", "render")
 load("schema.star", "schema")
-load("secret.star", "secret")
 load("time.star", "time")
 
-OAUTH2_CLIENT_ID = secret.decrypt("AV6+xWcEJDFhI/7+Al+nlujFD+sWG8e45sk6rBox8kDNs1Zcj9ZxHlNFMHq0C4531/9SSAT2RfeZme0ywPENdPVRcm1qppgyHxM65/YLorJsaLhV5lpg7IOcvajBPHKcaEbRcWSIbfFUzoxlKrqtLkEY6Ff64WsgoggqNValaG3aMXt6Doveq6860Q0q7hLLkSQBXhA+wjAQYZPaFJbT+ZFptNTt7A==") or "annoying"
-OAUTH2_CLIENT_SECRET = secret.decrypt("AV6+xWcEz1JEXvocY+8hopCXdPwNZd5LSQbsapy2SJco0Se8c/oPRDsmXEiqZZ36dAwhICcOTsy02rf1GFoqwM5Mht0O5GYP8PH45XYzTiaQF+UTt1HJW47c9bve11Bw7OT6fjm6+LDUOysb5MxyApTmR4JkcPuddnPwV0D2sEsvDj2FxARplJA8wgd6KTrYi7T4qpkqIKLDa/Hc9WnnFRmL5r4YHQ==")
+TRAKT_API = "https://api.trakt.tv"
+TRAKT_AUTHORIZATION_ENDPOINT = "https://auth.trakt.tv/oauth/authorize"
+TRAKT_TOKEN_ENDPOINT = "https://auth.trakt.tv/oauth/token"
 TMDB_API_SECRET = "eyJhbGciOiJIUzI1NiJ9.eyJhdWQiOiJlMDBiNTc2M2UyYTc3ZmVjZThmOTNkMzZjYmIxNTQ0NyIsInN1YiI6IjUwZTQ2ZjczMTljMjk1N2YxNzAxNjE2NyIsInNjb3BlcyI6WyJhcGlfcmVhZCJdLCJ2ZXJzaW9uIjoxfQ.MtKo5SBb-MSWcwkLFZWcwdA7haTzjIgYEC9Dz6dFzl8"
-
-#TMDB_API_SECRET = secret.decrypt("AV6+xWcEaUL5mYhwnNC0Hkz340gBEd+lurjYTguVZNLBzyiB6JliU7T6u5I7VIx36kg89zR4GxHPK79gSE7XzqEL1k1n+LCAtMp15hotuuhRmYjvcA35c1IHtJtwDGdZ1JcmvWjQoaPo8gNQeglGXVeB3Q+FMUJPkp4rOzryAXV7An33UpT8u+MosvBE0HSd0aIcdF5FjC4ZNqhUWrcbxa9S1V00mY9Nt2H7ojw7HPZnNCHGieyxavJzEBTXVo140oqgQ4/4FjhXFdoW4kP8LIf2Wp4IHAKspHNK+vm1fwZlx0gGgsMflMOLH/ZOdtJeyHO1OetUISuAe0VlEUaocFsz6AJXhLfrk0wld5XL+vP9qLeTmoQni+eMzAlcJPE6uWSomVrBmrWNWh5YA5jtOcxzHXAgAgHTaw==")
 TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p/"
 TMDB_POSTER_PATH = "w92"
 
-def get_watching_watched(token, count):
+def trakt_headers(client_id, token = None):
+    headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "Tronbyt Trakt app",
+        "trakt-api-version": "2",
+        "trakt-api-key": client_id,
+    }
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    return headers
+
+def get_watching_watched(client_id, token, count):
     res_watching = http.get(
-        url = "https://api.trakt.tv/users/me/watching",
-        headers = {
-            "Content-Type": "application/json",
-            "trakt-api-version": "2",
-            "trakt-api-key": OAUTH2_CLIENT_ID,
-            "Authorization": "Bearer " + token,
-        },
+        url = TRAKT_API + "/users/me/watching",
+        headers = trakt_headers(client_id, token),
         ttl_seconds = 600,
     )
 
     if res_watching.status_code == 204:
         # Currently not watching anything, let's show most recently watched
         res_watched = http.get(
-            url = "https://api.trakt.tv/users/me/history",
-            headers = {
-                "Content-Type": "application/json",
-                "trakt-api-version": "2",
-                "trakt-api-key": OAUTH2_CLIENT_ID,
-                "Authorization": "Bearer " + token,
-            },
+            url = TRAKT_API + "/users/me/history",
+            headers = trakt_headers(client_id, token),
             ttl_seconds = 600,
         )
         if res_watched.status_code == 200:
@@ -272,16 +270,12 @@ def currently_watching_display(media_info, show_posters):
     )
     return output
 
-def get_trending_media(media_type, count):
+def get_trending_media(client_id, media_type, count):
     # If the first half of the hour, show trending shows, last half movies
-    trakt_trending_url = "https://api.trakt.tv/{}/trending"
+    trakt_trending_url = TRAKT_API + "/{}/trending"
     res_trending = http.get(
         url = trakt_trending_url.format(media_type),
-        headers = {
-            "Content-Type": "application/json",
-            "trakt-api-version": "2",
-            "trakt-api-key": OAUTH2_CLIENT_ID,
-        },
+        headers = trakt_headers(client_id),
         ttl_seconds = 1800,
     )
     if res_trending.status_code == 200:
@@ -338,16 +332,18 @@ def create_trending_display(media_type, trend_json, show_posters):
     )
     return output
 
-def create_display(token, show_posters, number_of_items):
+def create_display(client_id, token, show_posters, number_of_items):
     if (token):
-        media_returned = get_watching_watched(token, number_of_items)
+        media_returned = get_watching_watched(client_id, token, number_of_items)
         if media_returned["success"]:
             if media_returned["currently_watching"]:
                 media_info = media_returned["media_info"][0]
                 return render.Row(children = currently_watching_display(media_info, show_posters))
             else:
                 media_info = media_returned["media_info"]
-                if len(media_info) > 1:
+                if len(media_info) == 0:
+                    return render.WrappedText("No Trakt history yet")
+                elif len(media_info) > 1:
                     media_items = []
                     for media in media_info:
                         media_items.append(render.Row(children = current_media_display(media, show_posters)))
@@ -363,7 +359,7 @@ def create_display(token, show_posters, number_of_items):
         media_type = "shows"
         if time.now().minute >= 30:
             media_type = "movies"
-        media_info = get_trending_media(media_type, number_of_items)
+        media_info = get_trending_media(client_id, media_type, number_of_items)
         if len(media_info) != 0:
             if len(media_info) > 1:
                 media_items = []
@@ -379,36 +375,18 @@ def create_display(token, show_posters, number_of_items):
             )
 
 def main(config):
+    client_id = (config.get("client_id") or "").strip()
+    if not client_id:
+        return render.Root(
+            child = render.WrappedText("Add your Trakt client ID in the app settings"),
+        )
+
     token = config.get("auth")
     show_posters = config.bool("show_posters", False)
     number_of_items = int(config.get("recent_items", "1"))
     return render.Root(
-        child = create_display(token, show_posters, number_of_items),
+        child = create_display(client_id, token, show_posters, number_of_items),
     )
-
-def oauth_handler(params):
-    # deserialize oauth2 parameters, see example above.
-    params = json.decode(params)
-
-    # exchange parameters and client secret for an access token
-    res = http.post(
-        url = "https://api.trakt.tv/oauth/token",
-        headers = {
-            "Accept": "application/json",
-        },
-        json_body = dict(
-            params,
-            client_secret = OAUTH2_CLIENT_SECRET,
-        ),
-    )
-    if res.status_code != 200:
-        fail("token request failed with status code: %d - %s" %
-             (res.status_code, res.body()))
-
-    token_params = res.json()
-    access_token = token_params["access_token"]
-
-    return access_token
 
 def get_schema():
     options = [
@@ -429,16 +407,22 @@ def get_schema():
     return schema.Schema(
         version = "1",
         fields = [
+            schema.Text(
+                id = "client_id",
+                name = "Trakt Client ID",
+                desc = "Client ID of your Trakt app. Use the same one in the Trakt OAuth client below.",
+                icon = "key",
+            ),
             schema.OAuth2(
                 id = "auth",
                 name = "Trakt",
-                desc = "Connect your Trakt account.",
+                desc = "Connect your Trakt account. Trending titles are shown until you sign in.",
                 icon = "forwardFast",
-                handler = oauth_handler,
-                client_id = OAUTH2_CLIENT_ID,
-                authorization_endpoint = "https://trakt.tv/oauth/authorize",
+                authorization_endpoint = TRAKT_AUTHORIZATION_ENDPOINT,
+                token_endpoint = TRAKT_TOKEN_ENDPOINT,
                 scopes = [
                     "public",
+                    "offline_access",
                 ],
             ),
             schema.Toggle(
