@@ -29,9 +29,11 @@ def trakt_headers(client_id, token = None):
         headers["Authorization"] = "Bearer " + token
     return headers
 
-def get_watching_watched(client_id, token, count):
+def get_watching_watched(client_id, token, username, count):
+    # A public profile can be read by username, without signing in
+    user_url = TRAKT_API + "/users/" + ("me" if token else humanize.url_encode(username))
     res_watching = http.get(
-        url = TRAKT_API + "/users/me/watching",
+        url = user_url + "/watching",
         headers = trakt_headers(client_id, token),
         ttl_seconds = 600,
     )
@@ -39,7 +41,7 @@ def get_watching_watched(client_id, token, count):
     if res_watching.status_code == 204:
         # Currently not watching anything, let's show most recently watched
         res_watched = http.get(
-            url = TRAKT_API + "/users/me/history",
+            url = user_url + "/history",
             headers = trakt_headers(client_id, token),
             ttl_seconds = 600,
         )
@@ -53,6 +55,7 @@ def get_watching_watched(client_id, token, count):
         else:
             media = {
                 "success": False,
+                "status_code": res_watched.status_code,
             }
             return media
     elif res_watching.status_code == 200:
@@ -65,6 +68,7 @@ def get_watching_watched(client_id, token, count):
     else:
         media = {
             "success": False,
+            "status_code": res_watching.status_code,
         }
         return media
 
@@ -204,7 +208,7 @@ def currently_watching_display(media_info, show_posters):
             if poster == "FAILED":
                 show_posters = False
         line_one = media_info["movie"]["title"]
-        line_two = humanize.ftoa(media_info["movie"]["year"])
+        line_two = str(int(media_info["movie"]["year"]))
 
     marquee_width = 64
     output = []
@@ -332,9 +336,9 @@ def create_trending_display(media_type, trend_json, show_posters):
     )
     return output
 
-def create_display(client_id, token, show_posters, number_of_items):
-    if (token):
-        media_returned = get_watching_watched(client_id, token, number_of_items)
+def create_display(client_id, token, username, show_posters, number_of_items):
+    if token or username:
+        media_returned = get_watching_watched(client_id, token, username, number_of_items)
         if media_returned["success"]:
             if media_returned["currently_watching"]:
                 media_info = media_returned["media_info"][0]
@@ -350,6 +354,10 @@ def create_display(client_id, token, show_posters, number_of_items):
                     return render.Sequence(children = media_items)
                 else:
                     return render.Row(children = current_media_display(media_info[0], show_posters))
+        elif not token and media_returned["status_code"] == 401:
+            return render.WrappedText("Trakt profile is private")
+        elif not token and media_returned["status_code"] == 404:
+            return render.WrappedText("Trakt user not found")
         else:
             return render.Marquee(
                 width = 64,
@@ -382,10 +390,11 @@ def main(config):
         )
 
     token = config.get("auth")
+    username = (config.get("username") or "").strip()
     show_posters = config.bool("show_posters", False)
     number_of_items = int(config.get("recent_items", "1"))
     return render.Root(
-        child = create_display(client_id, token, show_posters, number_of_items),
+        child = create_display(client_id, token, username, show_posters, number_of_items),
     )
 
 def get_schema():
@@ -410,13 +419,19 @@ def get_schema():
             schema.Text(
                 id = "client_id",
                 name = "Trakt Client ID",
-                desc = "Client ID of your Trakt app. Use the same one in the Trakt OAuth client below.",
+                desc = "Client ID of your Trakt app. If you sign in below, use the same one in the OAuth client.",
                 icon = "key",
+            ),
+            schema.Text(
+                id = "username",
+                name = "Trakt Username",
+                desc = "Shows a public Trakt profile without signing in.",
+                icon = "user",
             ),
             schema.OAuth2(
                 id = "auth",
                 name = "Trakt",
-                desc = "Connect your Trakt account. Trending titles are shown until you sign in.",
+                desc = "Optional. Sign in if your Trakt profile is private.",
                 icon = "forwardFast",
                 authorization_endpoint = TRAKT_AUTHORIZATION_ENDPOINT,
                 token_endpoint = TRAKT_TOKEN_ENDPOINT,
